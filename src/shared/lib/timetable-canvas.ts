@@ -287,7 +287,7 @@ export function drawScheduleToCtx(ctx: AnyCtx, students: ScheduleStudent[]) {
       ctx.restore()
     } else if (index % 2 === 0) {
       ctx.fillStyle = '#f8fafc'
-      ctx.fillRect(PNG_PAD, y, PNG_LABEL_W + gridW, row.height)
+      ctx.fillRect(gridX, y, gridW, row.height)
     }
   })
 
