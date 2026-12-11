@@ -42,25 +42,96 @@ export function computeScheduleWindow(students: ScheduleStudent[]): {
   endMin: number
   activeSlots: string[]
 } {
-  let minMin = 22 * 60, maxMin = 8 * 60
+  let minMin = Infinity, maxMin = -Infinity
   for (const s of students)
     for (const slot of s.classSchedule) {
       minMin = Math.min(minMin, timeToMins(slot.start))
       maxMin = Math.max(maxMin, timeToMins(slot.end))
     }
-  if (minMin >= maxMin) { minMin = 8 * 60; maxMin = 22 * 60 }
-  const startMin = Math.max(8 * 60, Math.floor((minMin - 30) / 30) * 30)
-  const endMin   = Math.min(22 * 60, Math.ceil((maxMin + 30) / 30) * 30)
-  const activeSlots = TIME_SLOTS.filter(ts => {
-    const m = timeToMins(ts)
-    return m >= startMin && m < endMin
-  })
+  if (minMin >= maxMin) return { startMin: 0, endMin: 0, activeSlots: [] }
+  const startMin = Math.max(0, Math.floor((minMin - 30) / 30) * 30)
+  const endMin   = Math.min(24 * 60, Math.ceil((maxMin + 30) / 30) * 30)
+  const activeSlots: string[] = []
+  for (let minute = startMin; minute < endMin; minute += 30) {
+    activeSlots.push(minutesToTime(minute))
+  }
   return { startMin, endMin, activeSlots }
 }
 
+function minutesToTime(minute: number): string {
+  const hour = Math.floor(minute / 60) % 24
+  return `${String(hour).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
+}
+
+// Keep the axis uncluttered: padding rows remain visible but only whole hours are labelled.
+export function scheduleTimeLabels(startMin: number, endMin: number): { time: string; minute: number }[] {
+  if (startMin >= endMin) return []
+  const labels: { time: string; minute: number }[] = []
+  for (let minute = startMin; minute <= endMin; minute += 30) {
+    if (minute % 60 === 0) {
+      labels.push({ time: minutesToTime(minute), minute })
+    }
+  }
+  return labels
+}
+
+interface ScheduleRow {
+  startMin: number
+  endMin: number
+  top: number
+  height: number
+  collapsed: boolean
+}
+
+interface ScheduleLayout {
+  rows: ScheduleRow[]
+  height: number
+  labels: { time: string; top: number }[]
+}
+
+// Compress only interior gaps of at least two hours with no class on any day.
+// Both renderers use these same coordinates, so occupied periods retain their scale.
+export function computeScheduleLayout(students: ScheduleStudent[]): ScheduleLayout {
+  const { startMin, endMin } = computeScheduleWindow(students)
+  const classes = students.flatMap(student => student.classSchedule.map(slot => ({
+    start: timeToMins(slot.start), end: timeToMins(slot.end),
+  }))).sort((a, b) => a.start - b.start)
+  const merged: { start: number; end: number }[] = []
+  for (const slot of classes) {
+    const previous = merged[merged.length - 1]
+    if (previous && slot.start <= previous.end) previous.end = Math.max(previous.end, slot.end)
+    else merged.push({ ...slot })
+  }
+  const gaps = merged.slice(1).flatMap((slot, index) => {
+    const start = merged[index].end
+    return slot.start - start >= 120 ? [{ start, end: slot.start }] : []
+  })
+  const rows: ScheduleRow[] = []
+  let height = 0
+  for (let minute = startMin; minute < endMin;) {
+    const gap = gaps.find(gap => gap.start === minute)
+    const nextGap = gaps.find(gap => gap.start > minute)
+    const next = gap ? gap.end : Math.min(endMin, (Math.floor(minute / 30) + 1) * 30, nextGap?.start ?? endMin)
+    const rowHeight = gap ? SCHEDULE_CELL_H : (next - minute) / 30 * SCHEDULE_CELL_H
+    rows.push({ startMin: minute, endMin: next, top: height, height: rowHeight, collapsed: !!gap })
+    height += rowHeight
+    minute = next
+  }
+  const layout: ScheduleLayout = { rows, height, labels: [] }
+  layout.labels = scheduleTimeLabels(startMin, endMin)
+    .filter(({ minute }) => !rows.some(row => row.collapsed && minute > row.startMin && minute < row.endMin))
+    .map(({ time, minute }) => ({ time, top: scheduleMinuteY(layout, minute) }))
+  return layout
+}
+
+export function scheduleMinuteY(layout: ScheduleLayout, minute: number): number {
+  const row = layout.rows.find(row => minute >= row.startMin && minute < row.endMin)
+  if (!row) return minute <= (layout.rows[0]?.startMin ?? 0) ? 0 : layout.height
+  return row.top + (minute - row.startMin) / (row.endMin - row.startMin) * row.height
+}
+
 export function scheduleCanvasHeight(students: ScheduleStudent[]): number {
-  const { activeSlots } = computeScheduleWindow(students)
-  return PNG_PAD + PNG_TITLE_H + PNG_GAP + PNG_HEADER_H + SCHEDULE_CELL_H * activeSlots.length + PNG_PAD
+  return PNG_PAD + PNG_TITLE_H + PNG_GAP + PNG_HEADER_H + computeScheduleLayout(students).height + PNG_PAD
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -163,14 +234,14 @@ export function downloadCanvas(canvas: HTMLCanvasElement, filename: string) {
 }
 
 export function drawScheduleToCtx(ctx: AnyCtx, students: ScheduleStudent[]) {
-  const { startMin, activeSlots: ACTIVE_SLOTS } = computeScheduleWindow(students)
+  const layout = computeScheduleLayout(students)
   const SCH_H = scheduleCanvasHeight(students)
 
   const gridX      = PNG_PAD + PNG_LABEL_W
   const headerY    = PNG_PAD + PNG_TITLE_H + PNG_GAP
   const gridY      = headerY + PNG_HEADER_H
   const gridW      = PNG_CELL_W * 7
-  const gridBottom = gridY + SCHEDULE_CELL_H * ACTIVE_SLOTS.length
+  const gridBottom = gridY + layout.height
 
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, PNG_W, SCH_H)
@@ -193,25 +264,46 @@ export function drawScheduleToCtx(ctx: AnyCtx, students: ScheduleStudent[]) {
     ctx.fillText(d, gridX + i * PNG_CELL_W + PNG_CELL_W / 2, headerY + PNG_HEADER_H / 2)
   )
 
-  ACTIVE_SLOTS.forEach((ts, row) => {
-    const y = gridY + row * SCHEDULE_CELL_H
-    if (row % 2 === 0) {
-      ctx.fillStyle = '#f8fafc'
-      ctx.fillRect(PNG_PAD, y, PNG_LABEL_W + gridW, SCHEDULE_CELL_H)
-    }
-    if (ts.endsWith(':00')) {
+  layout.rows.forEach((row, index) => {
+    const y = gridY + row.top
+    if (row.collapsed) {
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(PNG_PAD, y, PNG_LABEL_W + gridW, row.height)
+      ctx.save()
+      ctx.strokeStyle = '#e2e8f0'
+      ctx.lineWidth = 1
+      ctx.setLineDash([4, 4])
+      ctx.beginPath()
+      ctx.moveTo(gridX, y + row.height / 2)
+      ctx.lineTo(gridX + gridW, y + row.height / 2)
+      ctx.stroke()
+      ctx.restore()
+      ctx.save()
       ctx.fillStyle = '#94a3b8'
       ctx.font = '10px system-ui, sans-serif'
       ctx.textAlign = 'right'
       ctx.textBaseline = 'middle'
-      ctx.fillText(formatTime(ts), gridX - 6, y + SCHEDULE_CELL_H / 2)
+      ctx.fillText('//', gridX - 6, y + row.height / 2)
+      ctx.restore()
+    } else if (index % 2 === 0) {
+      ctx.fillStyle = '#f8fafc'
+      ctx.fillRect(PNG_PAD, y, PNG_LABEL_W + gridW, row.height)
     }
   })
+
+  ctx.fillStyle = '#94a3b8'
+  ctx.font = '10px system-ui, sans-serif'
+  ctx.textAlign = 'right'
+  ctx.textBaseline = 'middle'
+  for (const { time, top } of layout.labels) {
+    const y = gridY + top
+    ctx.fillText(formatTime(time), gridX - 6, Math.max(gridY + 7, Math.min(gridBottom - 7, y)))
+  }
 
   ctx.strokeStyle = '#e2e8f0'
   ctx.lineWidth = 1
   ctx.beginPath()
-  ctx.roundRect(gridX, gridY, gridW, SCHEDULE_CELL_H * ACTIVE_SLOTS.length, [0, 0, 6, 6])
+  ctx.roundRect(gridX, gridY, gridW, layout.height, [0, 0, 6, 6])
   ctx.stroke()
   for (let i = 1; i < 7; i++) {
     const x = gridX + i * PNG_CELL_W
@@ -227,14 +319,15 @@ export function drawScheduleToCtx(ctx: AnyCtx, students: ScheduleStudent[]) {
       if (dayIdx === -1) continue
       const sMin = timeToMins(slot.start)
       const eMin = timeToMins(slot.end)
-      const startOffset   = (sMin - startMin) / 30
+      const startY = scheduleMinuteY(layout, sMin)
+      const endY = scheduleMinuteY(layout, eMin)
       const durationSlots = (eMin - sMin) / 30
-      if (startOffset < 0 || durationSlots <= 0) continue
+      if (durationSlots <= 0) continue
 
       const x = gridX + dayIdx * PNG_CELL_W + 2
-      const y = gridY + startOffset * SCHEDULE_CELL_H + 2
+      const y = gridY + startY + 2
       const w = PNG_CELL_W - 4
-      const h = Math.min(durationSlots * SCHEDULE_CELL_H - 4, gridBottom - y - 2)
+      const h = Math.min(endY - startY - 4, gridBottom - y - 2)
       if (h <= 0) continue
 
       ctx.fillStyle = NAVY

@@ -5,9 +5,9 @@ import { useMutation } from '@tanstack/react-query'
 import type { ClassSlot, WeekDay } from '@/lib/types'
 import { formatTime, DAYS, TIME_SLOTS, timeToMins, decamelizeKeys } from '@/lib/utils'
 import {
-  NAVY, SCALE, PNG_W, PNG_H, SCHEDULE_CELL_H,
+  NAVY, SCALE, PNG_W, PNG_H,
   DAY_SHORT, fmt12,
-  computeScheduleWindow, scheduleCanvasHeight,
+  computeScheduleLayout, scheduleMinuteY, scheduleCanvasHeight,
   drawSlotsToCtx, drawScheduleToCtx, downloadCanvas,
 } from '@/shared/lib/timetable-canvas'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/shared/ui/tabs'
@@ -87,9 +87,8 @@ function drawSchedule(students: { name: string; classSchedule: ClassSlot[] }[]) 
 }
 
 function WeeklyScheduleView({ students }: { students: { name: string; classSchedule: ClassSlot[] }[] }) {
-  const { startMin, activeSlots } = computeScheduleWindow(students)
-  const gridHeight = activeSlots.length * SCHEDULE_CELL_H
-  const stripeGradient = `repeating-linear-gradient(to bottom, #f8fafc 0px, #f8fafc ${SCHEDULE_CELL_H}px, #ffffff ${SCHEDULE_CELL_H}px, #ffffff ${SCHEDULE_CELL_H * 2}px)`
+  const layout = computeScheduleLayout(students)
+  const gridHeight = layout.height
 
   const byDay: Record<string, { name: string; start: string; end: string }[]> = {}
   for (const day of DAYS) byDay[day] = []
@@ -110,19 +109,29 @@ function WeeklyScheduleView({ students }: { students: { name: string; classSched
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: GRID_COLS }}>
         <div className="bg-white relative" style={{ height: gridHeight }}>
-          {activeSlots.map((ts, row) => ts.endsWith(':00') ? (
-            <div key={ts} style={{ position: 'absolute', top: row * SCHEDULE_CELL_H, right: 8, height: SCHEDULE_CELL_H }} className="text-xs text-slate-400 flex items-center justify-end whitespace-nowrap">
-              {formatTime(ts)}
+          {layout.rows.filter(row => row.collapsed).map(row => (
+            <span key={row.startMin} aria-label="Time gap collapsed" className="absolute text-[10px] leading-none tracking-widest text-slate-400" style={{ top: row.top + row.height / 2, right: 8, transform: 'translateY(-50%)' }}>
+              <span aria-hidden="true">{'//'}</span>
+            </span>
+          ))}
+          {layout.labels.map(({ time, top }) => (
+            <div key={`${time}|${top}`} style={{ position: 'absolute', top: Math.max(0, Math.min(gridHeight - 16, top - 8)), right: 8, height: 16 }} className="text-xs text-slate-400 flex items-center justify-end whitespace-nowrap">
+              {formatTime(time)}
             </div>
-          ) : null)}
+          ))}
         </div>
         {DAYS.map(day => (
-          <div key={day} className="relative border-l border-slate-100" style={{ height: gridHeight, background: stripeGradient }}>
+          <div key={day} className="relative border-l border-slate-100" style={{ height: gridHeight }}>
+            {layout.rows.map((row, index) => (
+              <div key={row.startMin} className="absolute inset-x-0" style={{ top: row.top, height: row.height, background: !row.collapsed && index % 2 === 0 ? '#f8fafc' : '#ffffff' }}>
+                {row.collapsed && <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-slate-200" />}
+              </div>
+            ))}
             {byDay[day].map(({ name, start, end }) => {
               const sMin = timeToMins(start)
               const eMin = timeToMins(end)
-              const top = (sMin - startMin) / 30 * SCHEDULE_CELL_H + 2
-              const height = (eMin - sMin) / 30 * SCHEDULE_CELL_H - 4
+              const top = scheduleMinuteY(layout, sMin) + 2
+              const height = scheduleMinuteY(layout, eMin) - scheduleMinuteY(layout, sMin) - 4
               if (top < 0 || height <= 0) return null
               const durationSlots = (eMin - sMin) / 30
               return (

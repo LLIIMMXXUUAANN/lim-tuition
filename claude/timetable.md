@@ -15,6 +15,10 @@ Server Component that fetches active students, scheduling rules, and buffer minu
 
 Cell keys use the module-level `cellKey(day, ts)` helper — use this everywhere instead of inlining the template. `computeScheduleWindow(students)` is shared by `drawSchedule` and `WeeklyScheduleView`.
 
+The weekly schedule generates its own 30-minute rows from the earliest class start minus 30 minutes through the latest class end plus 30 minutes, rounded outward to half-hour boundaries and limited only by midnight. It does not use the fixed 8 AM–10 PM availability range. `computeScheduleLayout()` compresses interior gaps of at least two hours that are empty across all seven days into one blank row, without explanatory text. Short gaps and outer padding remain. `scheduleMinuteY()` maps class boundaries to the compact coordinates, keeping occupied periods at their original scale. Both the screen and schedule PNGs (including AI-chat downloads) use this layout. Only whole-hour labels outside collapsed gaps are shown. Empty schedules return no rows. Regression checks: `node --test tests/timetable-canvas.test.mjs`.
+
 **Shared canvas lib (`src/shared/lib/timetable-canvas.ts`)** — shared drawing constants and functions: `NAVY`, `SCALE`, `PNG_*` constants, `cellKey`, `fmt12`, `downloadCanvas`, `computeScheduleWindow`, `scheduleCanvasHeight`, `drawSlotsToCtx`, `drawScheduleToCtx` — used by `TimetableSection.tsx` and `AgentChat.tsx`. `type AnyCtx = any` bridges browser Canvas2D context types.
+
+Collapsed gaps use a white background with a faint dashed divider across the day columns and a small `//` break mark in the time column in both the HTML grid and schedule PNG, with no explanatory text. Their height keeps the boundary labels separated.
 
 **Slot generation and timetable API routes** are implemented in `tuition-api/` — see `tuition-api/CLAUDE.md` for details on `POST /timetable/generate-slots`, `GET/POST /timetable/rules`, and `GET/POST /timetable/buffer-mins`.
