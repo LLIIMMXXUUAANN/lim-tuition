@@ -29,15 +29,13 @@ export async function proxy(request: NextRequest) {
 
   const { data: { user } } = await supabase.auth.getUser()
 
-  const isPublic =
-    pathname === '/' ||
+  const isLoginPage =
     pathname === '/admin/login' ||
-    pathname === '/student/login' ||
-    pathname.startsWith('/auth')
+    pathname === '/student/login'
 
   // Not logged in
   if (!user) {
-    if (isPublic) return supabaseResponse
+    if (isLoginPage) return supabaseResponse
     if (pathname.startsWith('/student')) {
       return NextResponse.redirect(new URL('/student/login', request.url))
     }
@@ -69,5 +67,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+  matcher: ['/admin/:path*', '/student/:path*', '/api/:path*'],
 }
