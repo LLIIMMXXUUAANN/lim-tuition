@@ -22,7 +22,7 @@ function matches(url) {
 }
 
 test('public pages, assets, and auth callbacks bypass the session proxy', () => {
-  for (const url of ['/', '/landing_page_4k.png', '/another-image.webp', '/icon.svg',
+  for (const url of ['/', '/landing_page_4k.webp', '/another-image.webp', '/icon.svg',
     '/fonts/example.woff2', '/_next/static/example.js', '/auth/callback?code=example',
     '/about', '/administrator', '/student-guide', '/api-docs']) {
     assert.equal(matches(url), false, url)

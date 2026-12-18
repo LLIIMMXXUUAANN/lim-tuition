@@ -14,7 +14,7 @@ export default function Hero() {
             rgba(0,0,0,0.12) 72%,
             transparent 100%
           ),
-          url('/landing_page_4k.png')
+          url('/landing_page_4k.webp')
         `,
         backgroundSize: "auto, auto 100%",
         backgroundPosition: "center top, right top",
